@@ -1,0 +1,30 @@
+// Umber Finch hunt with sensor health, one row per device
+// Platform: Microsoft Defender XDR, Advanced Hunting
+// Status: schema validated with KQL Validator. Not yet run against live telemetry.
+// "No evidence" is not proof it never ran. Treat a high NoDataDays as unknown.
+let Start = datetime(2026-12-15);
+let End = datetime(2026-12-28);
+let AffectedBuilds = @"^(19\.(28495|56994)\.\d+|19\.39161\.[0-7]|20\.3155\.[01]|20\.5529\.0)(\.0)?$";
+let Hits = union
+(DeviceFileEvents
+| where Timestamp >= Start
+| where FileName in~ ("umber-finch.json", "umber-finch-2.json", "umber-finch-3.json")
+| extend Signal = case(FileName =~ "umber-finch-3.json", "3 - Report accepted", FileName =~ "umber-finch-2.json", "2 - Module activated", "1 - Check started")
+| project DeviceId, DeviceName, Signal),
+(DeviceProcessEvents
+| where Timestamp >= Start
+| where FileName =~ "claude.exe"
+| extend Build = coalesce(extract(@"(?i)Claude_(\d[\d.]*)_", 1, FolderPath), ProcessVersionInfoProductVersion)
+| where Build matches regex AffectedBuilds
+| project DeviceId, DeviceName, Signal = "0 - Affected build ran")
+| summarize HitName = take_any(DeviceName), TopSignal = max(Signal) by DeviceId;
+let Health = DeviceInfo
+| where Timestamp >= Start and Timestamp < End
+| where OSPlatform startswith "Windows" or OSPlatform =~ "macOS"
+| extend Day = bin(Timestamp, 1d), Healthy = OnboardingStatus =~ "Onboarded" and SensorHealthState =~ "Active"
+| summarize InfoName = take_any(DeviceName), HealthyDays = dcountif(Day, Healthy), UnhealthyDays = dcountif(Day, not(Healthy)), DaysSeen = dcount(Day), SensorStates = make_set(SensorHealthState, 5) by DeviceId;
+Health
+| join kind=fullouter Hits on DeviceId
+| extend Verdict = case(TopSignal startswith "1" or TopSignal startswith "2" or TopSignal startswith "3", "1 - EVIDENCE FOUND", TopSignal startswith "0", "2 - AFFECTED BUILD RAN", coalesce(HealthyDays, 0) == 0, "3 - UNKNOWN (sensor never healthy)", UnhealthyDays > 0, "4 - UNKNOWN (sensor had gaps)", "5 - No evidence")
+| project Verdict, DeviceName = coalesce(InfoName, HitName), TopSignal, HealthyDays, UnhealthyDays, NoDataDays = 13 - DaysSeen, SensorStates
+| order by Verdict asc, UnhealthyDays desc

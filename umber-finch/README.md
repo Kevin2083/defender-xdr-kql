@@ -23,6 +23,20 @@ No network calls, no downloads, no changes to anything it inspects. It prints pa
 | 2 | `[umber-finch] worker forked` in logs, or `umber-finch-2.json` (macOS) | The server unlocked the module. |
 | 3 | `umber-finch-3.json` | The server accepted a report. |
 
+## Fleet-wide hunt with sensor health
+
+[`UmberFinch-SensorHealth.kql`](UmberFinch-SensorHealth.kql) runs in Defender XDR Advanced Hunting and returns one row per device, so a dead sensor doesn't pass for a clean result. Suggested by a commenter on LinkedIn.
+
+| Verdict | Meaning |
+|---|---|
+| 1 - EVIDENCE FOUND | An Umber Finch record file was seen |
+| 2 - AFFECTED BUILD RAN | Exposure only |
+| 3 - UNKNOWN (sensor never healthy) | No hits, but nothing was watching |
+| 4 - UNKNOWN (sensor had gaps) | No hits, with at least one unhealthy day |
+| 5 - No evidence | No hits and no unhealthy days recorded. Check `NoDataDays` before trusting it. |
+
+Covers December 15 to 27, 2026 (UTC). Schema validated, not yet run against live telemetry.
+
 ## Limits
 
 - New script, not yet widely tested. Read it before you run it, and open an issue if something breaks.
